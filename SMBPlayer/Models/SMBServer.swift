@@ -1,6 +1,6 @@
 import Foundation
 
-struct SMBServer: Identifiable, Codable, Hashable {
+struct SMBServer: Identifiable, Codable, Hashable, Sendable {
     var id = UUID()
     var displayName: String
     var host: String
@@ -9,14 +9,22 @@ struct SMBServer: Identifiable, Codable, Hashable {
     var domain: String = ""
     var useGuest: Bool = false
 
-    var baseURL: URL {
+    var baseURL: URL? {
+        let hostname = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let invalidHostCharacters = CharacterSet.whitespacesAndNewlines
+            .union(CharacterSet(charactersIn: "/\\?#@"))
+        guard (1...65_535).contains(port), !hostname.isEmpty,
+              hostname.rangeOfCharacter(from: invalidHostCharacters) == nil else {
+            return nil
+        }
+
         var components = URLComponents()
         components.scheme = "smb"
-        components.host = host
+        components.host = hostname
         if port != 445 {
             components.port = port
         }
-        return components.url ?? URL(string: "smb://\(host)")!
+        return components.url
     }
 
     var resolvedUsername: String {

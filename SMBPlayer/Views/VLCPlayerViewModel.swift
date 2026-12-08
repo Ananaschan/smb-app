@@ -84,11 +84,9 @@ final class VLCPlayerViewModel: NSObject, ObservableObject {
         share: String,
         password: String
     ) -> URL? {
-        var components = URLComponents()
-        components.scheme = "smb"
-        components.host = server.host
-        if server.port != 445 {
-            components.port = server.port
+        guard let baseURL = server.baseURL,
+              var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
+            return nil
         }
         var user = server.resolvedUsername
         if !server.domain.isEmpty {

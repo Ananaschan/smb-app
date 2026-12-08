@@ -10,7 +10,7 @@ struct FileThumbnailView: View {
     var body: some View {
         Group {
             if item.isImage {
-                SMBRemoteThumbnail(item: item, server: server, service: service)
+                SMBRemoteThumbnail(item: item, service: service)
             } else if item.isDirectory {
                 iconTile(systemImage: "folder.fill")
             } else if item.isVideo {
@@ -34,7 +34,6 @@ struct FileThumbnailView: View {
 
 struct SMBRemoteThumbnail: View {
     let item: RemoteItem
-    let server: SMBServer
     let service: SMBFileService
 
     @State private var image: UIImage?
@@ -63,9 +62,9 @@ struct SMBRemoteThumbnail: View {
             }
             let result = try? await ImageLoader.shared.thumbnail(
                 for: item,
-                server: server,
                 service: service
             )
+            guard !Task.isCancelled else { return }
             if let result {
                 image = result
             } else {
@@ -108,6 +107,7 @@ struct SMBVideoThumbnail: View {
                 server: server,
                 share: share
             )
+            guard !Task.isCancelled else { return }
             if let result {
                 image = result
             } else {

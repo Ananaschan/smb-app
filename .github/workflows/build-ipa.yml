@@ -28,6 +28,22 @@ jobs:
       - name: Install CocoaPods dependencies
         run: pod install
 
+      - name: Run iOS regression tests
+        run: |
+          simulator_id=$(xcrun simctl list devices available -j | jq -er '
+            [.devices | to_entries[] | select(.key | contains(".iOS-")) | .value[]
+              | select(.name | startswith("iPhone"))][0].udid // error("No available iOS simulator")
+          ')
+          xcodebuild \
+            -workspace SMBPlayer.xcworkspace \
+            -scheme SMBPlayer \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
+            -parallel-testing-enabled NO \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            test
+
       - name: Build unsigned app for device
         run: |
           xcodebuild \

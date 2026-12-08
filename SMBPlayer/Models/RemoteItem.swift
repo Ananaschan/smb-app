@@ -49,7 +49,7 @@ enum RemoteFileSort: String, CaseIterable, Identifiable {
     }
 }
 
-struct RemoteItem: Identifiable, Hashable {
+struct RemoteItem: Identifiable, Hashable, Sendable {
     let name: String
     let path: String
     let isDirectory: Bool

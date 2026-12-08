@@ -1,92 +1,94 @@
-import CryptoKit
 import Foundation
+import ImageIO
 import MobileVLCKit
 import UIKit
 
-/// 视频缩略图：用隐藏的 VLC 播放器播放一小段截帧，写入磁盘缓存；
-/// 播放器退出时保存当前帧，作为"上次观看的最后一帧"缩略图。
 @MainActor
 final class VideoThumbnailService {
     static let shared = VideoThumbnailService()
 
+    private struct Request {
+        let task: Task<UIImage?, Never>
+        var viewers: Set<UUID>
+    }
+
     private let memory = NSCache<NSString, UIImage>()
-    /// 串行队列尾：保证同一时间只有一个 VLC 播放器在截帧
+    private var requests: [String: Request] = [:]
+    // VLC uses one thumbnail player at a time. Canceled requests skip their turn.
     private var lastTask: Task<Void, Never>?
 
+    private init() {
+        memory.countLimit = 128
+    }
+
     func thumbnail(for item: RemoteItem, server: SMBServer, share: String) async -> UIImage? {
-        let key = Self.cacheKey(for: item, server: server, share: share) as NSString
-        if let cached = memory.object(forKey: key) {
+        guard !Task.isCancelled else { return nil }
+        let key = MediaCacheKey.make(for: item, server: server, share: share)
+        if let cached = cachedImage(for: key) {
             return cached
         }
-        if let onDisk = Self.loadFromDisk(item: item, server: server, share: share) {
-            memory.setObject(onDisk, forKey: key)
-            return onDisk
-        }
-        let previousTask = lastTask
-        let task = Task { [weak self] () -> UIImage? in
-            if let previousTask {
-                await previousTask.value
+
+        let viewer = UUID()
+        let task: Task<UIImage?, Never>
+        if var request = requests[key] {
+            request.viewers.insert(viewer)
+            requests[key] = request
+            task = request.task
+        } else {
+            let previousTask = lastTask
+            task = Task {
+                if let previousTask {
+                    await previousTask.value
+                }
+                guard !Task.isCancelled else { return nil }
+                if let cached = cachedImage(for: key) {
+                    return cached
+                }
+                guard let image = try? await generateThumbnail(item: item, server: server, share: share),
+                      !Task.isCancelled else { return nil }
+                if let cached = cachedImage(for: key) {
+                    return cached
+                }
+                store(image, for: key)
+                return image
             }
-            guard let self else { return nil }
-            let image = await self.generateAndCache(item: item, server: server, share: share)
-            if let image {
-                self.memory.setObject(image, forKey: key)
+            requests[key] = Request(task: task, viewers: [viewer])
+            lastTask = Task { _ = await task.value }
+        }
+
+        return await withTaskCancellationHandler {
+            let image = await task.value
+            removeViewer(viewer, for: key)
+            return Task.isCancelled ? nil : image
+        } onCancel: {
+            Task { @MainActor in self.removeViewer(viewer, for: key) }
+        }
+    }
+
+    private func removeViewer(_ viewer: UUID, for key: String) {
+        guard var request = requests[key], request.viewers.remove(viewer) != nil else { return }
+        if request.viewers.isEmpty {
+            requests[key] = nil
+            request.task.cancel()
+        } else {
+            requests[key] = request
+        }
+    }
+
+    static func captureLastFrame(player: VLCMediaPlayer, item: RemoteItem, server: SMBServer, share: String) {
+        guard player.hasVideoOut else { return }
+        let key = MediaCacheKey.make(for: item, server: server, share: share)
+        let temporary = temporarySnapshotURL()
+        player.saveVideoSnapshot(at: temporary.path, withWidth: 640, andHeight: 360)
+        Task {
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            if let image = try? await waitForSnapshot(at: temporary) {
+                shared.store(image, for: key)
             }
-            return image
         }
-        lastTask = Task { _ = await task.value }
-        return await task.value
     }
 
-    /// 播放器退出时保存当前帧，覆盖该视频的缩略图
-    static func captureLastFrame(
-        player: VLCMediaPlayer,
-        item: RemoteItem,
-        server: SMBServer,
-        share: String
-    ) {
-        guard let url = cacheFileURL(for: item, server: server, share: share) else { return }
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        player.saveVideoSnapshot(at: url.path, withWidth: 640, andHeight: 360)
-    }
-
-    // MARK: - 生成与缓存
-
-    private func generateAndCache(
-        item: RemoteItem,
-        server: SMBServer,
-        share: String
-    ) async -> UIImage? {
-        guard let image = await generateThumbnail(item: item, server: server, share: share),
-              let url = Self.cacheFileURL(for: item, server: server, share: share) else {
-            return nil
-        }
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        if let data = image.pngData() {
-            try? data.write(to: url, options: .atomic)
-        }
-        return image
-    }
-
-    private func generateThumbnail(
-        item: RemoteItem,
-        server: SMBServer,
-        share: String
-    ) async -> UIImage? {
-        guard let url = VLCPlayerViewModel.smbURL(
-            path: item.path,
-            server: server,
-            share: share,
-            password: KeychainStore.password(for: server) ?? ""
-        ) else {
-            return nil
-        }
+    private func generateThumbnail(for url: URL) async throws -> UIImage? {
         let player = VLCMediaPlayer()
         player.drawable = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 180))
         let media = VLCMedia(url: url)
@@ -96,40 +98,69 @@ final class VideoThumbnailService {
         player.play()
         defer { player.stop() }
 
-        // 等待网络缓存与首帧
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
-        player.position = 0.03
-        try? await Task.sleep(nanoseconds: 800_000_000)
-
-        let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vt-\(UUID().uuidString).png")
-        player.saveVideoSnapshot(at: temp.path, withWidth: 320, andHeight: 180)
-        // VLC 异步写盘，轮询等待
-        for _ in 0..<60 {
-            if FileManager.default.fileExists(atPath: temp.path) { break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(8))
+        while !player.hasVideoOut || player.time.intValue <= 0 {
+            guard clock.now < deadline, player.state != .error, player.state != .ended else { return nil }
+            try await Task.sleep(nanoseconds: 80_000_000)
         }
-        let image = UIImage(contentsOfFile: temp.path)
-        try? FileManager.default.removeItem(at: temp)
+
+        try Task.checkCancellation()
+        let temporary = Self.temporarySnapshotURL()
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        player.saveVideoSnapshot(at: temporary.path, withWidth: 320, andHeight: 180)
+        return try await Self.waitForSnapshot(at: temporary)
+    }
+
+    private func generateThumbnail(item: RemoteItem, server: SMBServer, share: String) async throws -> UIImage? {
+        guard let url = VLCPlayerViewModel.smbURL(
+            path: item.path,
+            server: server,
+            share: share,
+            password: KeychainStore.password(for: server) ?? ""
+        ) else { return nil }
+        return try await generateThumbnail(for: url)
+    }
+
+    private static func waitForSnapshot(at url: URL) async throws -> UIImage? {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            if FileManager.default.fileExists(atPath: url.path),
+               let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+               CGImageSourceGetStatus(source) == .statusComplete,
+               let frame = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+                return UIImage(cgImage: frame)
+            }
+            try await Task.sleep(nanoseconds: 80_000_000)
+        }
+        return nil
+    }
+
+    private static func temporarySnapshotURL() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("vt-\(UUID().uuidString).png")
+    }
+
+    private func cachedImage(for key: String) -> UIImage? {
+        if let image = memory.object(forKey: key as NSString) {
+            return image
+        }
+        guard let image = UIImage(contentsOfFile: cacheFile(for: key).path) else { return nil }
+        memory.setObject(image, forKey: key as NSString)
         return image
     }
 
-    // MARK: - 缓存定位
-
-    private static func loadFromDisk(item: RemoteItem, server: SMBServer, share: String) -> UIImage? {
-        guard let url = cacheFileURL(for: item, server: server, share: share) else { return nil }
-        return UIImage(contentsOfFile: url.path)
+    private func store(_ image: UIImage, for key: String) {
+        memory.setObject(image, forKey: key as NSString)
+        let url = cacheFile(for: key)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? image.pngData()?.write(to: url, options: .atomic)
     }
 
-    private static func cacheFileURL(for item: RemoteItem, server: SMBServer, share: String) -> URL? {
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    private func cacheFile(for key: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("videos", isDirectory: true)
-        return directory.appendingPathComponent("\(cacheKey(for: item, server: server, share: share)).png")
-    }
-
-    private static func cacheKey(for item: RemoteItem, server: SMBServer, share: String) -> String {
-        let raw = "\(server.host)|\(share)|\(item.path)|\(item.size)|\(item.modifiedAt?.timeIntervalSince1970 ?? 0)"
-        let digest = SHA256.hash(data: Data(raw.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+            .appendingPathComponent("\(key).png")
     }
 }

@@ -3,7 +3,6 @@ import UIKit
 
 struct ImageViewerView: View {
     let items: [RemoteItem]
-    let server: SMBServer
     let service: SMBFileService
 
     @Environment(\.dismiss) private var dismiss
@@ -15,9 +14,8 @@ struct ImageViewerView: View {
     @State private var showSaveToast = false
     @State private var toastTask: Task<Void, Never>?
 
-    init(items: [RemoteItem], initialIndex: Int, server: SMBServer, service: SMBFileService) {
+    init(items: [RemoteItem], initialIndex: Int, service: SMBFileService) {
         self.items = items
-        self.server = server
         self.service = service
         _currentIndex = State(initialValue: initialIndex)
     }
@@ -28,7 +26,7 @@ struct ImageViewerView: View {
 
             TabView(selection: $currentIndex) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    ImagePageView(item: item, server: server, service: service)
+                    ImagePageView(item: item, service: service)
                         .tag(index)
                 }
             }
@@ -157,7 +155,6 @@ struct ImageViewerView: View {
 
 private struct ImagePageView: View {
     let item: RemoteItem
-    let server: SMBServer
     let service: SMBFileService
 
     @State private var image: UIImage?
@@ -185,14 +182,18 @@ private struct ImagePageView: View {
             guard image == nil, !loadFailed else { return }
             let result = try? await ImageLoader.shared.fullImage(
                 for: item,
-                server: server,
                 service: service
             )
+            guard !Task.isCancelled else { return }
             if let result {
                 image = result
             } else {
                 loadFailed = true
             }
+        }
+        .onDisappear {
+            image = nil
+            loadFailed = false
         }
     }
 }

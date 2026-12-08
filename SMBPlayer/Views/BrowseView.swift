@@ -171,16 +171,17 @@ struct BrowseView: View {
                 get: { deleteTarget != nil },
                 set: { if !$0 { deleteTarget = nil } }
             ),
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible,
+            presenting: deleteTarget
+        ) { target in
             Button("删除", role: .destructive) {
-                Task { await performDelete() }
+                Task { await performDelete(target) }
             }
             Button("取消", role: .cancel) {
                 deleteTarget = nil
             }
-        } message: {
-            Text("此操作无法撤销")
+        } message: { target in
+            Text(target.isDirectory ? "此文件夹及其所有内容都将被删除，且无法撤销。" : "此操作无法撤销")
         }
         .fullScreenCover(item: $selectedMedia) { media in
             if media.item.isVideo {
@@ -194,7 +195,6 @@ struct BrowseView: View {
                 ImageViewerView(
                     items: imageItems,
                     initialIndex: imageItems.firstIndex(where: { $0.id == media.item.id }) ?? 0,
-                    server: server,
                     service: service
                 )
             }
@@ -396,16 +396,14 @@ struct BrowseView: View {
     }
 
     @MainActor
-    private func performDelete() async {
-        guard let target = deleteTarget else {
-            return
-        }
+    private func performDelete(_ target: RemoteItem) async {
         let parent = RemoteItem.parentPath(of: target.path)
         deleteTarget = nil
         do {
             try await service.delete(target)
             await load(path: parent)
         } catch {
+            await load(path: parent)
             presentError(error)
         }
     }

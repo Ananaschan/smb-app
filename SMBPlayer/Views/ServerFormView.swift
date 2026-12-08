@@ -11,6 +11,7 @@ struct ServerFormView: View {
     @State private var domain = ""
     @State private var password = ""
     @State private var useGuest = false
+    @State private var showInvalidAddress = false
 
     init(initialServer: SMBServer? = nil) {
         let server = initialServer
@@ -50,6 +51,11 @@ struct ServerFormView: View {
                     }
                 }
             }
+            .alert("服务器地址无效", isPresented: $showInvalidAddress) {
+                Button("好", role: .cancel) {}
+            } message: {
+                Text("请填写 IP 或主机名，端口须为 1 至 65535。")
+            }
             .navigationTitle("添加服务器")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -70,16 +76,22 @@ struct ServerFormView: View {
 
     @MainActor
     private func save() {
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        let portText = port.trimmingCharacters(in: .whitespacesAndNewlines)
         let server = SMBServer(
             displayName: displayName.isEmpty ? host : displayName,
             host: host,
-            port: Int(port) ?? 445,
+            port: portText.isEmpty ? 445 : (Int(portText) ?? 0),
             username: username,
             domain: domain,
             useGuest: useGuest
         )
-        store.add(server)
+        guard server.baseURL != nil else {
+            showInvalidAddress = true
+            return
+        }
         KeychainStore.setPassword(useGuest ? nil : password, for: server)
+        store.add(server)
         dismiss()
     }
 }

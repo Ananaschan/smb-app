@@ -51,6 +51,10 @@ targets:
   SMBPlayerTests:
     type: bundle.unit-test
     platform: iOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.ananaschan.smbplayer.tests
     sources:
       - path: Tests/SMBPlayerTests
     dependencies:
@@ -67,5 +71,9 @@ schemes:
         SMBPlayer: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - SMBPlayerTests
     archive:
       config: Release
