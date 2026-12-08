@@ -1,6 +1,7 @@
 import Foundation
 
 enum RemoteFileSort: String, CaseIterable, Identifiable {
+    case automatic
     case name
     case date
 
@@ -8,6 +9,8 @@ enum RemoteFileSort: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .automatic:
+            return "默认"
         case .name:
             return "按名称"
         case .date:
@@ -22,10 +25,19 @@ enum RemoteFileSort: String, CaseIterable, Identifiable {
         ascending: Bool,
         directoriesFirst: Bool = true
     ) -> Bool {
-        if directoriesFirst, lhs.isDirectory != rhs.isDirectory {
+        if (directoriesFirst || sort == .automatic), lhs.isDirectory != rhs.isDirectory {
             return lhs.isDirectory
         }
         switch sort {
+        case .automatic:
+            if lhs.isDirectory {
+                let lhsDate = lhs.modifiedAt ?? .distantPast
+                let rhsDate = rhs.modifiedAt ?? .distantPast
+                if lhsDate != rhsDate {
+                    return lhsDate > rhsDate
+                }
+            }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         case .name:
             let result = lhs.name.localizedStandardCompare(rhs.name)
             return ascending ? result == .orderedAscending : result == .orderedDescending
@@ -112,7 +124,8 @@ extension RemoteItem {
             return nil
         }
         let type = row[.fileResourceTypeKey] as? URLFileResourceType
-        let path = (row[.pathKey] as? String) ?? RemoteItem.path(byJoining: basePath, name)
+        // AMSMB2 builds .pathKey through a file URL, which can normalize the server's filename.
+        let path = Self.path(byJoining: basePath, name)
         let size = (row[.fileSizeKey] as? Int64) ?? 0
         let date = row[.contentModificationDateKey] as? Date
         self.init(

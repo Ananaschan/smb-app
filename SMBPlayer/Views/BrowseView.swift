@@ -15,7 +15,7 @@ struct BrowseView: View {
     let onOpenFolder: (String) -> Void
 
     @StateObject private var service: SMBFileService
-    @State private var sort: RemoteFileSort = .name
+    @State private var sort: RemoteFileSort = .automatic
     @State private var isAscending = true
     @State private var gridMode = true
     @State private var isLoading = false
@@ -81,6 +81,14 @@ struct BrowseView: View {
                     }
                     Section("排序") {
                         Button {
+                            sort = .automatic
+                        } label: {
+                            Label(
+                                RemoteFileSort.automatic.title,
+                                systemImage: sort == .automatic ? "checkmark" : "arrow.up.arrow.down"
+                            )
+                        }
+                        Button {
                             setSort(.name)
                         } label: {
                             Label(
@@ -96,13 +104,15 @@ struct BrowseView: View {
                                 systemImage: sort == .date ? "checkmark" : "calendar"
                             )
                         }
-                        Button {
-                            isAscending.toggle()
-                        } label: {
-                            Label(
-                                isAscending ? "升序" : "降序",
-                                systemImage: isAscending ? "arrow.up" : "arrow.down"
-                            )
+                        if sort != .automatic {
+                            Button {
+                                isAscending.toggle()
+                            } label: {
+                                Label(
+                                    isAscending ? "升序" : "降序",
+                                    systemImage: isAscending ? "arrow.up" : "arrow.down"
+                                )
+                            }
                         }
                     }
                     Divider()
@@ -248,7 +258,7 @@ struct BrowseView: View {
     }
 
     private var imageItems: [RemoteItem] {
-        sortedEntries.filter(\.isImage)
+        sortedEntries.filter { !$0.isDirectory && $0.isImage }
     }
 
     private func row(for item: RemoteItem) -> some View {
@@ -422,15 +432,18 @@ private struct GridCell: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 6) {
-                FileThumbnailView(item: item, server: server, share: share, service: service)
-                    .frame(height: 140)
-                    .frame(maxWidth: .infinity)
+                Color.clear
+                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                    .overlay {
+                        FileThumbnailView(item: item, server: server, share: share, service: service)
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 Text(item.name)
                     .font(.caption)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)

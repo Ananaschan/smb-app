@@ -22,9 +22,10 @@ final class VideoThumbnailService {
             memory.setObject(onDisk, forKey: key)
             return onDisk
         }
+        let previousTask = lastTask
         let task = Task { [weak self] () -> UIImage? in
-            if let last = self?.lastTask {
-                _ = await last.value
+            if let previousTask {
+                await previousTask.value
             }
             guard let self else { return nil }
             let image = await self.generateAndCache(item: item, server: server, share: share)

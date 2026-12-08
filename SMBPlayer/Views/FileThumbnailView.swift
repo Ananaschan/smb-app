@@ -75,7 +75,7 @@ struct SMBRemoteThumbnail: View {
     }
 }
 
-/// 视频缩略图：首帧从视频截取（VLC 播放一小段），失败回退为胶片图标
+/// 视频缩略图在 VLC 截帧就绪前显示播放图标。
 struct SMBVideoThumbnail: View {
     let item: RemoteItem
     let server: SMBServer
@@ -92,12 +92,10 @@ struct SMBVideoThumbnail: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
-            } else if failed {
-                Image(systemName: "film.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.secondary)
             } else {
-                ProgressView()
+                Image(systemName: "play.circle")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
             }
         }
         .clipped()

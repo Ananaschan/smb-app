@@ -7,6 +7,7 @@ struct ImageViewerView: View {
     let service: SMBFileService
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var currentIndex: Int
     @State private var dragOffset: CGFloat = 0
     @State private var isSaving = false
@@ -56,6 +57,7 @@ struct ImageViewerView: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
+                let isRegularWidth = horizontalSizeClass == .regular
                 Button {
                     save()
                 } label: {
@@ -66,14 +68,17 @@ struct ImageViewerView: View {
                         }
                         Label("保存原图", systemImage: "square.and.arrow.down")
                     }
-                    .font(.body)
+                    .font(isRegularWidth ? .title3 : .body)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
+                    .frame(minHeight: isRegularWidth ? 50 : 44)
                     .background(.ultraThinMaterial, in: Capsule())
                     .foregroundStyle(.white)
+                    .contentShape(Capsule())
                 }
-                .padding(20)
                 .disabled(isSaving || items.isEmpty)
+                .padding(.leading, 20)
+                .padding(.bottom, isRegularWidth ? 36 : 20)
             }
             .overlay(alignment: .bottom) {
                 if showSaveToast {
